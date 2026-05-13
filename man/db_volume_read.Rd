@@ -26,7 +26,10 @@ slash.}
 \item{perform_request}{If \code{TRUE} (default) the request is performed, if
 \code{FALSE} the httr2 request is returned \emph{without} being performed.}
 
-\item{progress}{If TRUE, show progress bar for file operations (default: TRUE for uploads/downloads, FALSE for other operations)}
+\item{progress}{If \code{TRUE}, show progress bar for file operations (default: \code{TRUE} for uploads/downloads, \code{FALSE} for other operations)}
+}
+\value{
+If \code{perform_request = TRUE}, returns endpoint-specific API output. If \code{FALSE}, returns an \code{httr2_request}.
 }
 \description{
 Return the contents of a file within a volume (up to 5GiB).
@@ -37,6 +40,7 @@ Other Volumes FileSystem API:
 \code{\link{db_volume_dir_create}()},
 \code{\link{db_volume_dir_delete}()},
 \code{\link{db_volume_dir_exists}()},
+\code{\link{db_volume_download_dir}()},
 \code{\link{db_volume_file_exists}()},
 \code{\link{db_volume_list}()},
 \code{\link{db_volume_upload_dir}()},

@@ -1,11 +1,12 @@
 url: https://databrickslabs.github.io/brickster/
 template:
   bootstrap: 5
+  light-switch: true
   title: brickster
 navbar:
   structure:
     left: [intro, reference, articles]
-    right: [search, github]
+    right: [search, github, lightswitch]
 authors:
   Zac Davies:
     href: https://github.com/zacdav-db
@@ -149,6 +150,7 @@ reference:
     contents:
       - db_request
       - db_perform_request
+      - db_perform_response
       - db_req_error_body
       - db_request_json
   - title: Low Level Helpers

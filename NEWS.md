@@ -1,12 +1,32 @@
+# brickster 0.2.13
+
+-   Added Azure AD service principal OAuth M2M support (`ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`) with optional `DATABRICKS_AUTH_TYPE` override (`oauth-m2m`, `azure-client-secret`, `oauth-u2m`); default auth resolution now prefers Azure M2M over U2M when ARM credentials are present (#185)
+-   Marked DBFS REST wrappers (`db_dbfs_*`) as deprecated and moved them to internal-only, guiding users towards using volumes (`db_volume_*`)
+-   Added `db_volume_download_dir()` for parallel directory downloads from Unity Catalog volumes to local directories
+-   Renamed `preserve_structure` to `recursive` in `db_volume_upload_dir()` and `db_volume_download_dir()` for consistent directory traversal semantics
+-   Added a new vignette for working with volumes
+-   Added compact, colorized `{cli}` S3 print methods for `db_cluster_get()`/`db_cluster_list()`, `db_sql_warehouse_get()`/`db_sql_warehouse_list()`, and `db_jobs_get()`/`db_jobs_list()` that preserve nested list structures while improving at-a-glance summaries
+-   Standardized DBI write progress argument naming: `dbWriteTable()` and internal `db_write_table_volume()` now use `show_progress` (#201)
+
+# brickster 0.2.12
+
+-   Fixed `dbplyr::compute` interaction for DBI backend (#184)
+-   Added OAuth M2M support for workspace-level service principal authentication (#173, #103)
+-   DBI connections accept `http_path` as an alternative to `warehouse_id` and extract the warehouse ID from `/sql/1.0/warehouses/<id>`.
+-   Added RStudio/Positron Connections Pane support for the DBI backend.
+-   Added DBI helpers for `dbCreateTable()`, `dbReadTable()`, and `dbRemoveTable()` with `Id`/`AsIs` support, plus offline tests for DBI table helpers.
+-   Optimized SQL result fetching for single-chunk external links by using the inline link from the initial response when available.
+-   Increment version of testthat required (\>= 3.3.0)
+
 # brickster 0.2.11
--   Added Lakebase workspace database helpers (`db_lakebase_*`) including
-    credential generation, instance listing, instance lookup by name or UID,
-    and catalog retrieval (#113)
+
+-   Added Lakebase workspace database helpers (`db_lakebase_*`) including credential generation, instance listing, instance lookup by name or UID, and catalog retrieval (#113)
 -   Moving all filesystem related calls to {fs} (#140)
 -   The DBI backend now always respects a staging volume when specified, even for small data (#143)
 -   `schemaEvolutionMode` is now always `none` when writing to tables with DBI backend and staging volumes (#147)
 
 # brickster 0.2.10
+
 -   Increment version of httr2 required (\>= 1.1.1)
 -   DBI connections expose `max_active_connections` and `fetch_timeout` to control result download concurrency and timeouts
 -   DBI/dbplyr write table methods now make two transactions (create empty table --\> insert into) to ensure type correctness

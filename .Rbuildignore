@@ -13,3 +13,6 @@
 ^CLAUDE.md
 ^\.claude
 ^gifs
+^codecov\.yml$
+^CRAN-SUBMISSION$
+^AGENTS\.md$

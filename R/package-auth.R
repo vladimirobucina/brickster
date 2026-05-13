@@ -28,7 +28,7 @@
 #'
 #' @family Databricks Authentication Helpers
 #'
-#' @return workspace URL
+#' @returns workspace URL
 #' @export
 db_host <- function(
   id = NULL,
@@ -72,8 +72,8 @@ db_host <- function(
 #' @description
 #' The function will check for a token in the `DATABRICKS_HOST` environment variable.
 #' `.databrickscfg` will be searched if `db_profile` and `use_databrickscfg` are set or
-#' if Posit Workbench managed OAuth credentials are detected.
-#' If none of the above are found then will default to using OAuth U2M flow.
+#' if Posit Workbench managed OAuth credentials are detected. If none of the above are
+#' found then `db_token()` returns `NULL`.
 #'
 #' Refer to [api authentication docs](https://docs.databricks.com/aws/en/dev-tools/auth)
 #'
@@ -81,15 +81,14 @@ db_host <- function(
 #'
 #' @inherit db_host details
 #' @inheritParams db_host
-#' @return databricks token
-#' @import cli
+#' @returns databricks token
 #' @export
 db_token <- function(profile = default_config_profile()) {
   # if `use_databricks_cfg()` returns `TRUE` then fetch the associated env.
   # env is specified via `db_env` option, if missing use default.
   # this behaviour can only be changed via setting of config
   if (use_databricks_cfg()) {
-    token <- read_databrickscfg(key = "token", profile = profile)
+    token <- read_databrickscfg(key = "token", profile = profile, error = FALSE)
     return(token)
   }
 
@@ -110,8 +109,7 @@ db_token <- function(profile = default_config_profile()) {
 #'
 #' @inherit db_host details
 #' @inheritParams db_host
-#' @return databricks workspace ID
-#' @import cli
+#' @returns databricks workspace ID
 #' @export
 db_wsid <- function(profile = default_config_profile()) {
   if (use_databricks_cfg()) {
@@ -128,17 +126,22 @@ db_wsid <- function(profile = default_config_profile()) {
 #'
 #' @family Databricks Authentication Helpers
 #'
-#' @return named list of `.netrc` entries
+#' @returns named list of `.netrc` entries
 #' @export
 db_read_netrc <- function(path = "~/.netrc") {
   # nocov start
   params <- readLines(path, warn = FALSE)
-  params <- lapply(strsplit(params, " "), `[`, 2)
+  params <- lapply(strsplit(params, " ", fixed = TRUE), `[`, 2)
   setNames(params, c("machine", "login", "password"))
   # nocov end
 }
 
+#' Authentication Parameters
+#'
+#' Shared host/token parameters inherited by brickster API wrappers.
+#'
 #' @name auth_params
+#' @keywords internal
 #' @param host Databricks workspace URL, defaults to calling [db_host()].
 #' @param token Databricks workspace token, defaults to calling [db_token()].
 #'
@@ -152,15 +155,27 @@ NULL
 #' or, Sys.getenv("USERPROFILE") on windows.
 #' An alternate location will be used if the environment variable `DATABRICKS_CONFIG_FILE` is set.
 #'
-#' @param key The value to fetch from profile. One of `token`, `host`, or `wsid`
+#' @param key The value to fetch from profile. One of `token`, `host`, `wsid`,
+#' `client_id`, `client_secret`, `azure_client_id`, `azure_client_secret`,
+#' `azure_tenant_id`, or `auth_type`
 #' @param profile Character, the name of the profile to retrieve values
 #'
-#' @return named list of values associated with profile
-#' @import cli
+#' @returns named list of values associated with profile
 #' @keywords internal
 read_databrickscfg <- function(
-  key = c("token", "host", "wsid"),
-  profile = NULL
+  key = c(
+    "token",
+    "host",
+    "wsid",
+    "client_id",
+    "client_secret",
+    "azure_client_id",
+    "azure_client_secret",
+    "azure_tenant_id",
+    "auth_type"
+  ),
+  profile = NULL,
+  error = TRUE
 ) {
   key <- match.arg(key)
 
@@ -172,7 +187,7 @@ read_databrickscfg <- function(
 
   # use the .databrickscfg location specified in DATABRICKS_CONFIG_FILE
   databricks_config_file <- Sys.getenv("DATABRICKS_CONFIG_FILE")
-  if (nchar(databricks_config_file) == 0) {
+  if (!nzchar(databricks_config_file)) {
     config_path <- fs::path(home_dir, ".databrickscfg")
   } else {
     config_path <- databricks_config_file
@@ -184,56 +199,21 @@ read_databrickscfg <- function(
 
   # return error in case of empty profile
   if (is.null(vars)) {
-    stop(cli::format_error(c(
+    cli::cli_abort(c(
       "Specified {.var profile} not found in {.file `{config_path}`}:",
       "x" = "Need to specify {.envvar {profile}} profile within {.file {config_path}} file."
-    )))
+    ))
   }
 
   # attempt to fetch required key & value pair from profile
   # error if key isn't found
   value <- vars[[key]]
   if (is.null(value)) {
-    stop(cli::format_error(c(
-      "Parameter {.var {key}} not found in {.envvar {profile}} profile of {.file {config_path}}:",
-      "x" = "Need to specify {.envvar {key}} in {.envvar {profile}} profile."
-    )))
-  }
-
-  value
-}
-
-#' Reads Environment Variables
-#' @details Fetches relevant environment variables based on profile
-#'
-#' @param key The value to fetch from profile. One of `token`, `host`, or `wsid`
-#' @param profile Character, the name of the profile to retrieve values
-#' @param error Boolean, when key isn't found should error be raised
-#'
-#' @return named list of values associated with profile
-#' @keywords internal
-read_env_var <- function(
-  key = c("token", "host", "wsid"),
-  profile = NULL,
-  error = TRUE
-) {
-  key <- match.arg(key)
-
-  # fetch value based on profile
-  if (is.null(profile)) {
-    key_name <- paste("DATABRICKS", toupper(key), sep = "_")
-  } else {
-    key_name <- paste("DATABRICKS", toupper(key), toupper(profile), sep = "_")
-  }
-
-  value <- Sys.getenv(key_name)
-
-  if (value == "") {
     if (error) {
-      stop(cli::format_error(c(
-        "Environment variable {.var {key_name}} not found:",
-        "x" = "Need to specify {.var {key_name}} environment variable."
-      )))
+      cli::cli_abort(c(
+        "Parameter {.var {key}} not found in {.envvar {profile}} profile of {.file {config_path}}:",
+        "x" = "Need to specify {.envvar {key}} in {.envvar {profile}} profile."
+      ))
     } else {
       value <- NULL
     }
@@ -242,29 +222,372 @@ read_env_var <- function(
   value
 }
 
+# internal helper to map auth keys to canonical env var names
+auth_env_key <- function(
+  key = c(
+    "token",
+    "host",
+    "wsid",
+    "client_id",
+    "client_secret",
+    "azure_client_id",
+    "azure_client_secret",
+    "azure_tenant_id",
+    "auth_type"
+  )
+) {
+  key <- match.arg(key)
+
+  switch(
+    key,
+    token = "DATABRICKS_TOKEN",
+    host = "DATABRICKS_HOST",
+    wsid = "DATABRICKS_WSID",
+    client_id = "DATABRICKS_CLIENT_ID",
+    client_secret = "DATABRICKS_CLIENT_SECRET",
+    azure_client_id = "ARM_CLIENT_ID",
+    azure_client_secret = "ARM_CLIENT_SECRET",
+    azure_tenant_id = "ARM_TENANT_ID",
+    auth_type = "DATABRICKS_AUTH_TYPE"
+  )
+}
+
+#' Reads Environment Variables
+#' @details Fetches relevant environment variables based on profile
+#'
+#' @param key The value to fetch from profile. One of `token`, `host`, `wsid`,
+#' `client_id`, `client_secret`, `azure_client_id`, `azure_client_secret`,
+#' `azure_tenant_id`, or `auth_type`
+#' @param profile Character, the name of the profile to retrieve values
+#' @param error Boolean, when key isn't found should error be raised
+#'
+#' @returns named list of values associated with profile
+#' @keywords internal
+read_env_var <- function(
+  key = c(
+    "token",
+    "host",
+    "wsid",
+    "client_id",
+    "client_secret",
+    "azure_client_id",
+    "azure_client_secret",
+    "azure_tenant_id",
+    "auth_type"
+  ),
+  profile = NULL,
+  error = TRUE
+) {
+  key <- match.arg(key)
+
+  # fetch value based on profile
+  key_name <- auth_env_key(key)
+  if (!is.null(profile)) {
+    key_name <- paste(key_name, toupper(profile), sep = "_")
+  }
+
+  value <- Sys.getenv(key_name)
+
+  if (!nzchar(value)) {
+    if (error) {
+      cli::cli_abort(c(
+        "Environment variable {.var {key_name}} not found:",
+        "x" = "Need to specify {.var {key_name}} environment variable."
+      ))
+    } else {
+      value <- NULL
+    }
+  }
+
+  value
+}
+
+db_client_id <- function(profile = default_config_profile()) {
+  if (use_databricks_cfg()) {
+    client_id <- read_databrickscfg(
+      key = "client_id",
+      profile = profile,
+      error = FALSE
+    )
+    return(client_id)
+  }
+
+  read_env_var(key = "client_id", profile = profile, error = FALSE)
+}
+
+db_client_secret <- function(profile = default_config_profile()) {
+  if (use_databricks_cfg()) {
+    client_secret <- read_databrickscfg(
+      key = "client_secret",
+      profile = profile,
+      error = FALSE
+    )
+    return(client_secret)
+  }
+
+  read_env_var(
+    key = "client_secret",
+    profile = profile,
+    error = FALSE
+  )
+}
+
+db_azure_client_id <- function(profile = default_config_profile()) {
+  if (use_databricks_cfg()) {
+    azure_client_id <- read_databrickscfg(
+      key = "azure_client_id",
+      profile = profile,
+      error = FALSE
+    )
+    return(azure_client_id)
+  }
+
+  read_env_var(key = "azure_client_id", profile = profile, error = FALSE)
+}
+
+db_azure_client_secret <- function(profile = default_config_profile()) {
+  if (use_databricks_cfg()) {
+    azure_client_secret <- read_databrickscfg(
+      key = "azure_client_secret",
+      profile = profile,
+      error = FALSE
+    )
+    return(azure_client_secret)
+  }
+
+  read_env_var(
+    key = "azure_client_secret",
+    profile = profile,
+    error = FALSE
+  )
+}
+
+db_azure_tenant_id <- function(profile = default_config_profile()) {
+  if (use_databricks_cfg()) {
+    azure_tenant_id <- read_databrickscfg(
+      key = "azure_tenant_id",
+      profile = profile,
+      error = FALSE
+    )
+    if (!is.null(azure_tenant_id) && nzchar(azure_tenant_id)) {
+      return(azure_tenant_id)
+    }
+  }
+
+  read_env_var(
+    key = "azure_tenant_id",
+    profile = profile,
+    error = FALSE
+  )
+}
+
+db_auth_type <- function(profile = default_config_profile()) {
+  auth_type <- read_env_var(
+    key = "auth_type",
+    profile = profile,
+    error = FALSE
+  )
+
+  if ((is.null(auth_type) || !nzchar(auth_type)) && use_databricks_cfg()) {
+    auth_type <- read_databrickscfg(
+      key = "auth_type",
+      profile = profile,
+      error = FALSE
+    )
+  }
+
+  if (is.null(auth_type) || !nzchar(auth_type)) {
+    return(NULL)
+  }
+
+  tolower(auth_type)
+}
+
+normalize_oauth_auth_type <- function(auth_type = NULL) {
+  if (is.null(auth_type) || !nzchar(auth_type)) {
+    return(NULL)
+  }
+
+  normalized <- tolower(gsub("_", "-", auth_type, fixed = TRUE))
+
+  if (normalized %in% c("oauth-m2m", "azure-client-secret", "oauth-u2m")) {
+    return(normalized)
+  }
+
+  cli::cli_abort(c(
+    "Invalid {.var DATABRICKS_AUTH_TYPE} value {.val {auth_type}}:",
+    "x" = "Supported values are {.val oauth-m2m}, {.val azure-client-secret}, or {.val oauth-u2m}."
+  ))
+}
+
+resolve_oauth_auth_mode <- function(
+  auth_type,
+  has_db_m2m,
+  has_azure_m2m
+) {
+  # explicit override is checked first
+  if (!is.null(auth_type)) {
+    if (identical(auth_type, "oauth-m2m")) {
+      if (!has_db_m2m) {
+        cli::cli_abort(c(
+          "{.var DATABRICKS_AUTH_TYPE} was set to {.val oauth-m2m} but Databricks M2M credentials are incomplete:",
+          "x" = "Need both {.var DATABRICKS_CLIENT_ID} and {.var DATABRICKS_CLIENT_SECRET}."
+        ))
+      }
+      return("oauth-m2m")
+    }
+
+    if (identical(auth_type, "azure-client-secret")) {
+      if (!has_azure_m2m) {
+        cli::cli_abort(c(
+          "{.var DATABRICKS_AUTH_TYPE} was set to {.val azure-client-secret} but Azure service principal credentials are incomplete:",
+          "x" = "Need {.var ARM_CLIENT_ID}, {.var ARM_CLIENT_SECRET}, and {.var ARM_TENANT_ID}."
+        ))
+      }
+      return("azure-client-secret")
+    }
+
+    return("oauth-u2m")
+  }
+
+  # default auth order when override is not set
+  if (has_db_m2m) {
+    return("oauth-m2m")
+  }
+  if (has_azure_m2m) {
+    return("azure-client-secret")
+  }
+
+  # fallback when no M2M credentials are available
+  "oauth-u2m"
+}
+
+build_databricks_m2m_oauth_client <- function(host, client_id, client_secret) {
+  endpoints <- databricks_workspace_oauth_endpoints(host)
+
+  list(
+    client = httr2::oauth_client(
+      id = client_id,
+      secret = client_secret,
+      token_url = endpoints$token_url,
+      name = "brickster"
+    ),
+    auth_url = endpoints$auth_url,
+    auth_mode = "oauth-m2m",
+    is_m2m = TRUE,
+    scope = "all-apis",
+    token_params = list()
+  )
+}
+
+databricks_workspace_oauth_endpoints <- function(host) {
+  list(
+    token_url = glue::glue("https://{host}/oidc/v1/token", host = host),
+    auth_url = glue::glue("https://{host}/oidc/v1/authorize", host = host)
+  )
+}
+
+build_azure_m2m_oauth_client <- function(
+  azure_client_id,
+  azure_client_secret,
+  azure_tenant_id
+) {
+  list(
+    client = httr2::oauth_client(
+      id = azure_client_id,
+      secret = azure_client_secret,
+      token_url = glue::glue(
+        "https://login.microsoftonline.com/{azure_tenant_id}/oauth2/v2.0/token"
+      ),
+      name = "brickster"
+    ),
+    auth_url = NULL,
+    auth_mode = "azure-client-secret",
+    is_m2m = TRUE,
+    scope = "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default",
+    token_params = list()
+  )
+}
+
+build_databricks_u2m_oauth_client <- function(host) {
+  endpoints <- databricks_workspace_oauth_endpoints(host)
+
+  list(
+    client = httr2::oauth_client(
+      id = "databricks-cli",
+      token_url = endpoints$token_url,
+      name = "brickster"
+    ),
+    auth_url = endpoints$auth_url,
+    auth_mode = "oauth-u2m",
+    is_m2m = FALSE,
+    scope = "all-apis",
+    token_params = list()
+  )
+}
 
 #' Create OAuth 2.0 Client
-#' @details Creates an OAuth 2.0 Client, support for U2M flows only.
-#' May later be extended for account U2M and all M2M flows.
+#' @details Creates an OAuth 2.0 Client for U2M or M2M flows.
 #'
 #' @inheritParams auth_params
 #'
-#' @return List that contains httr2_oauth_client and relevant auth url
+#' @param client_id OAuth M2M client id.
+#' @param client_secret OAuth M2M client secret.
+#' @param azure_client_id Azure AD service principal application id.
+#' @param azure_client_secret Azure AD service principal client secret.
+#' @param azure_tenant_id Azure AD tenant id.
+#' @param auth_type Optional explicit auth mode override from `DATABRICKS_AUTH_TYPE`.
+#'
+#' @details
+#' With no explicit `auth_type`, the default order is Databricks OAuth M2M, then
+#' Azure service principal M2M, then OAuth U2M.
+#' Set `auth_type = "azure-client-secret"` to force Azure service principal M2M.
+#'
+#' @returns List containing `client` ([httr2::oauth_client()]), `auth_url`,
+#'   `auth_mode`, `is_m2m`, `scope`, and `token_params`.
 #' @keywords internal
-db_oauth_client <- function(host = db_host()) {
-  ws_token_url = glue::glue("https://{host}/oidc/v1/token", host = host)
-  ws_auth_url = glue::glue("https://{host}/oidc/v1/authorize", host = host)
+db_oauth_client <- function(
+  host = db_host(),
+  client_id = db_client_id(),
+  client_secret = db_client_secret(),
+  azure_client_id = db_azure_client_id(),
+  azure_client_secret = db_azure_client_secret(),
+  azure_tenant_id = db_azure_tenant_id(),
+  auth_type = db_auth_type()
+) {
+  has_db_m2m <- !is.null(client_id) &&
+    nzchar(client_id) &&
+    !is.null(client_secret) &&
+    nzchar(client_secret)
 
-  client <- httr2::oauth_client(
-    id = "databricks-cli",
-    token_url = ws_token_url,
-    name = "brickster"
+  has_azure_m2m <- !is.null(azure_client_id) &&
+    nzchar(azure_client_id) &&
+    !is.null(azure_client_secret) &&
+    nzchar(azure_client_secret) &&
+    !is.null(azure_tenant_id) &&
+    nzchar(azure_tenant_id)
+
+  auth_mode <- resolve_oauth_auth_mode(
+    auth_type = normalize_oauth_auth_type(auth_type),
+    has_db_m2m = has_db_m2m,
+    has_azure_m2m = has_azure_m2m
   )
 
-  client_and_auth <- list(
-    client = client,
-    auth_url = ws_auth_url
-  )
+  if (identical(auth_mode, "oauth-m2m")) {
+    client_and_auth <- build_databricks_m2m_oauth_client(
+      host,
+      client_id,
+      client_secret
+    )
+  } else if (identical(auth_mode, "azure-client-secret")) {
+    client_and_auth <- build_azure_m2m_oauth_client(
+      azure_client_id,
+      azure_client_secret,
+      azure_tenant_id
+    )
+  } else {
+    client_and_auth <- build_databricks_u2m_oauth_client(host)
+  }
 
   # add option for client to be fetched via request helpers
   options(brickster_oauth_client = client_and_auth)
@@ -276,11 +599,11 @@ db_oauth_client <- function(host = db_host()) {
 #' @details Returns the config profile first looking at `DATABRICKS_CONFIG_PROFILE`
 #' and then the `db_profile` option.
 #'
-#' @return profile name
+#' @returns profile name
 #' @keywords internal
 default_config_profile <- function() {
   profile <- Sys.getenv("DATABRICKS_CONFIG_PROFILE")
-  if (nchar(profile) != 0) {
+  if (nzchar(profile)) {
     profile
   } else {
     getOption("db_profile")
@@ -291,7 +614,7 @@ default_config_profile <- function() {
 #' @details Indicates `.databrickscfg` should be used instead of environment variables when
 #' either the `use_databrickscfg` option is set or Posit Workbench managed OAuth credentials are detected.
 #'
-#' @return boolean
+#' @returns boolean
 #' @keywords internal
 use_databricks_cfg <- function() {
   use_databricks_cfg <- getOption("use_databrickscfg", FALSE)

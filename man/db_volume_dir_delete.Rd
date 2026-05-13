@@ -17,9 +17,9 @@ db_volume_dir_delete(
 \item{path}{Absolute path of the file in the Files API, omitting the initial
 slash.}
 
-\item{recursive}{If TRUE, recursively delete directory contents (default: FALSE)}
+\item{recursive}{If \code{TRUE}, recursively delete directory contents (default: \code{FALSE})}
 
-\item{verbose}{If TRUE, announce each file/directory deletion (default: FALSE)}
+\item{verbose}{If \code{TRUE}, announce each file/directory deletion (default: \code{FALSE})}
 
 \item{host}{Databricks workspace URL, defaults to calling \code{\link[=db_host]{db_host()}}.}
 
@@ -27,6 +27,9 @@ slash.}
 
 \item{perform_request}{If \code{TRUE} (default) the request is performed, if
 \code{FALSE} the httr2 request is returned \emph{without} being performed.}
+}
+\value{
+If \code{perform_request = TRUE}, returns endpoint-specific API output. If \code{FALSE}, returns an \code{httr2_request}.
 }
 \description{
 Volume FileSystem Delete Directory
@@ -36,6 +39,7 @@ Other Volumes FileSystem API:
 \code{\link{db_volume_delete}()},
 \code{\link{db_volume_dir_create}()},
 \code{\link{db_volume_dir_exists}()},
+\code{\link{db_volume_download_dir}()},
 \code{\link{db_volume_file_exists}()},
 \code{\link{db_volume_list}()},
 \code{\link{db_volume_read}()},

@@ -34,7 +34,7 @@ db_context_manager <- R6::R6Class(
     #' @param language One of `r`, `py`, `scala`, `sql`, or `sh`.
     #' @param host Databricks workspace URL, defaults to calling [db_host()].
     #' @param token Databricks workspace token, defaults to calling [db_token()].
-    #' @return A new `databricks_context_manager` object.
+    #' @returns A new `databricks_context_manager` object.
     initialize = function(
       cluster_id,
       language = c("r", "py", "scala", "sql", "sh"),
@@ -78,10 +78,10 @@ db_context_manager <- R6::R6Class(
     #' @description Execute a command against a Databricks cluster
     #' @param cmd code to execute against Databricks cluster
     #' @param language One of `r`, `py`, `scala`, `sql`, or `sh`.
-    #' @return Command results
+    #' @returns Command results
     cmd_run = function(cmd, language = c("r", "py", "scala", "sql", "sh")) {
       language <- match.arg(language)
-      code = paste(cmd, collapse = "\n")
+      code <- paste(cmd, collapse = "\n")
 
       if (language == "sh") {
         cmd <- paste0("%%sh\n", cmd)
@@ -122,6 +122,7 @@ repl_prompt <- function(language) {
 #' @inheritParams auth_params
 #'
 #' @export
+#' @returns Invisibly returns `NULL`.
 db_repl <- function(
   cluster_id,
   language = c("r", "py", "scala", "sql", "sh"),
@@ -174,7 +175,7 @@ db_repl <- function(
 
       if (inherits(parsed, "try-error")) {
         # incomplete R block? keep reading
-        if (grepl("unexpected end of input", parsed[1])) {
+        if (grepl("unexpected end of input", parsed[1], fixed = TRUE)) {
           next
         }
         # real syntax error: show it, reset buffer

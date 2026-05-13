@@ -4,19 +4,43 @@
 \alias{db_oauth_client}
 \title{Create OAuth 2.0 Client}
 \usage{
-db_oauth_client(host = db_host())
+db_oauth_client(
+  host = db_host(),
+  client_id = db_client_id(),
+  client_secret = db_client_secret(),
+  azure_client_id = db_azure_client_id(),
+  azure_client_secret = db_azure_client_secret(),
+  azure_tenant_id = db_azure_tenant_id(),
+  auth_type = db_auth_type()
+)
 }
 \arguments{
 \item{host}{Databricks workspace URL, defaults to calling \code{\link[=db_host]{db_host()}}.}
+
+\item{client_id}{OAuth M2M client id.}
+
+\item{client_secret}{OAuth M2M client secret.}
+
+\item{azure_client_id}{Azure AD service principal application id.}
+
+\item{azure_client_secret}{Azure AD service principal client secret.}
+
+\item{azure_tenant_id}{Azure AD tenant id.}
+
+\item{auth_type}{Optional explicit auth mode override from \code{DATABRICKS_AUTH_TYPE}.}
 }
 \value{
-List that contains httr2_oauth_client and relevant auth url
+List containing \code{client} (\code{\link[httr2:oauth_client]{httr2::oauth_client()}}), \code{auth_url},
+\code{auth_mode}, \code{is_m2m}, \code{scope}, and \code{token_params}.
 }
 \description{
 Create OAuth 2.0 Client
 }
 \details{
-Creates an OAuth 2.0 Client, support for U2M flows only.
-May later be extended for account U2M and all M2M flows.
+Creates an OAuth 2.0 Client for U2M or M2M flows.
+
+With no explicit \code{auth_type}, the default order is Databricks OAuth M2M, then
+Azure service principal M2M, then OAuth U2M.
+Set \code{auth_type = "azure-client-secret"} to force Azure service principal M2M.
 }
 \keyword{internal}

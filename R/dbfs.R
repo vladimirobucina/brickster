@@ -2,6 +2,8 @@
 
 #' DBFS Create
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' Open a stream to write to a file and returns a handle to this stream.
 #'
 #' @param path The path of the new file. The path should be the absolute DBFS
@@ -23,9 +25,9 @@
 #'
 #' @family DBFS API
 #'
-#' @return Handle which should subsequently be passed into [db_dbfs_add_block()]
+#' @returns Handle which should subsequently be passed into [db_dbfs_add_block()]
 #' and [db_dbfs_close()] when writing to a file through a stream.
-#' @export
+#' @keywords internal
 db_dbfs_create <- function(
   path,
   overwrite = FALSE,
@@ -33,6 +35,13 @@ db_dbfs_create <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_create()",
+    with = "db_volume_write()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     path = path,
     overwrite = overwrite
@@ -59,13 +68,15 @@ db_dbfs_create <- function(
 
 #' DBFS Add Block
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' Append a block of data to the stream specified by the input handle.
 #'
 #' @param handle Handle on an open stream.
 #' @param data Either a path for file on local system or a character/raw
 #' vector that will be base64-encoded. This has a limit of 1 MB.
 #' @param convert_to_raw Boolean (Default: `FALSE`), if `TRUE` will convert
-#' character vector to raw via [base::as.raw()].
+#' character vector to raw via [as.raw()].
 #' @inheritParams auth_params
 #' @inheritParams db_sql_warehouse_create
 #'
@@ -79,7 +90,7 @@ db_dbfs_create <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 #' @importFrom stats setNames
 #' @importFrom utils object.size
 db_dbfs_add_block <- function(
@@ -90,6 +101,13 @@ db_dbfs_add_block <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_add_block()",
+    with = "db_volume_write()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   # `base64enc::base64encode()` can't accept strings
   # if `convert_to_raw` is TRUE then convert so that the string is encoded
   # otherwise it will assume it's a file path on the local system
@@ -108,10 +126,10 @@ db_dbfs_add_block <- function(
   obj_size <- round(as.integer(object.size(encoded_data)) / 1024^2, 4)
 
   if (obj_size > 1L) {
-    stop(cli::format_error(c(
+    cli::cli_abort(c(
       "Max Block Size Exceeded:",
       "x" = "Maximum block size is 1MB, block was {obj_size}MB."
-    )))
+    ))
   }
 
   body <- list(
@@ -138,6 +156,8 @@ db_dbfs_add_block <- function(
 
 #' DBFS Close
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' Close the stream specified by the input handle.
 #'
 #' @param handle The handle on an open stream. This field is required.
@@ -152,14 +172,21 @@ db_dbfs_add_block <- function(
 #'
 #' @family DBFS API
 #'
-#' @return HTTP Response
-#' @export
+#' @returns HTTP Response
+#' @keywords internal
 db_dbfs_close <- function(
   handle,
   host = db_host(),
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_close()",
+    with = "db_volume_write()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(handle = handle)
 
   req <- db_request(
@@ -181,6 +208,8 @@ db_dbfs_close <- function(
 
 #' DBFS Get Status
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' Get the file information of a file or directory.
 #'
 #' @inheritParams auth_params
@@ -193,13 +222,20 @@ db_dbfs_close <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_get_status <- function(
   path,
   host = db_host(),
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_get_status()",
+    with = "db_volume_file_exists()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(path = path)
 
   req <- db_request(
@@ -219,6 +255,8 @@ db_dbfs_get_status <- function(
 }
 
 #' DBFS List
+#'
+#' `r lifecycle::badge("deprecated")`
 #'
 #' List the contents of a directory, or details of the file.
 #'
@@ -242,14 +280,21 @@ db_dbfs_get_status <- function(
 #'
 #' @family DBFS API
 #'
-#' @return data.frame
-#' @export
+#' @returns data.frame
+#' @keywords internal
 db_dbfs_list <- function(
   path,
   host = db_host(),
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_list()",
+    with = "db_volume_list()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(path = path)
 
   req <- db_request(
@@ -262,13 +307,15 @@ db_dbfs_list <- function(
   )
 
   if (perform_request) {
-    db_perform_request(req, simplifyDataFrame = T)$files
+    db_perform_request(req, simplifyDataFrame = TRUE)$files
   } else {
     req
   }
 }
 
 #' DBFS mkdirs
+#'
+#' `r lifecycle::badge("deprecated")`
 #'
 #' Create the given directory and necessary parent directories if they do not
 #' exist.
@@ -285,13 +332,20 @@ db_dbfs_list <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_mkdirs <- function(
   path,
   host = db_host(),
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_mkdirs()",
+    with = "db_volume_dir_create()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     path = path
   )
@@ -313,6 +367,8 @@ db_dbfs_mkdirs <- function(
 }
 
 #' DBFS Move
+#'
+#' `r lifecycle::badge("deprecated")`
 #'
 #' Move a file from one location to another location within DBFS.
 #'
@@ -343,7 +399,7 @@ db_dbfs_mkdirs <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_move <- function(
   source_path,
   destination_path,
@@ -351,6 +407,13 @@ db_dbfs_move <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_move()",
+    with = "db_volume_write()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     source_path = source_path,
     destination_path = destination_path
@@ -374,6 +437,8 @@ db_dbfs_move <- function(
 
 #' DBFS Delete
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' @param recursive Whether or not to recursively delete the directory’s
 #' contents. Deleting empty directories can be done without providing the recursive flag.
 #' @inheritParams auth_params
@@ -382,7 +447,7 @@ db_dbfs_move <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_delete <- function(
   path,
   recursive = FALSE,
@@ -390,6 +455,13 @@ db_dbfs_delete <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_delete()",
+    with = "db_volume_delete()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     path = path,
     recursive = recursive
@@ -413,6 +485,8 @@ db_dbfs_delete <- function(
 
 #' DBFS Put
 #'
+#' `r lifecycle::badge("deprecated")`
+#'
 #' Upload a file through the use of multipart form post.
 #'
 #' @param file Path to a file on local system, takes precedent over `path`.
@@ -435,7 +509,7 @@ db_dbfs_delete <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_put <- function(
   path,
   file = NULL,
@@ -445,6 +519,13 @@ db_dbfs_put <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_put()",
+    with = "db_volume_write()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     path = path,
     overwrite = from_logical(overwrite)
@@ -453,14 +534,14 @@ db_dbfs_put <- function(
   # file takes priority, so don't bother if file is also specified
   if (!is.null(contents) && is.null(file)) {
     # contents must be base64 encoded string
-    body$contents <- base64enc::base64encode(base::charToRaw(contents))
+    body$contents <- base64enc::base64encode(charToRaw(contents))
   } else if (!is.null(file)) {
     body$contents <- curl::form_file(path = file)
   } else {
-    stop(cli::format_error(c(
+    cli::cli_abort(c(
       "Nothing to upload:",
-      "x" = "Either `file` or `contents` must be specified."
-    )))
+      "x" = "Either {.arg file} or {.arg contents} must be specified."
+    ))
   }
 
   req <- db_request(
@@ -472,10 +553,8 @@ db_dbfs_put <- function(
   )
 
   if (perform_request) {
-    req |>
-      httr2::req_body_multipart(!!!body) |>
-      httr2::req_error(body = db_req_error_body) |>
-      httr2::req_perform() |>
+    req <- httr2::req_body_multipart(req, !!!body)
+    db_perform_response(req) |>
       httr2::resp_body_json()
   } else {
     req
@@ -484,6 +563,8 @@ db_dbfs_put <- function(
 
 
 #' DBFS Read
+#'
+#' `r lifecycle::badge("deprecated")`
 #'
 #' Return the contents of a file.
 #'
@@ -507,7 +588,7 @@ db_dbfs_put <- function(
 #'
 #' @family DBFS API
 #'
-#' @export
+#' @keywords internal
 db_dbfs_read <- function(
   path,
   offset = 0,
@@ -516,6 +597,13 @@ db_dbfs_read <- function(
   token = db_token(),
   perform_request = TRUE
 ) {
+  lifecycle::deprecate_soft(
+    when = "0.2.13",
+    what = "db_dbfs_read()",
+    with = "db_volume_read()",
+    details = "DBFS is no longer best practice; use Unity Catalog volumes instead."
+  )
+
   body <- list(
     path = path,
     offset = offset,

@@ -9,7 +9,6 @@
 #' @importFrom dbplyr translate_sql dbplyr_edition sql_query_save simulate_spark_sql db_collect
 #' @importFrom dplyr copy_to
 #' @importFrom glue glue_sql
-#' @importFrom purrr map_chr map2_chr
 #' @name databricks-dbplyr
 NULL
 
@@ -17,7 +16,7 @@ NULL
 
 #' Declare dbplyr API version for Databricks connections
 #' @param con A DatabricksConnection object
-#' @return The dbplyr edition number (2L)
+#' @returns The dbplyr edition number (2L)
 #' @export
 #' @method dbplyr_edition DatabricksConnection
 dbplyr_edition.DatabricksConnection <- function(con) {
@@ -42,7 +41,7 @@ sql_translation.DatabricksConnection <- function(con) {
 #' @param con A DatabricksConnection object
 #' @param table Table name to analyze
 #' @param ... Additional arguments (ignored)
-#' @return SQL statement for table analysis
+#' @returns SQL statement for table analysis
 #' @export
 #' @method sql_table_analyze DatabricksConnection
 sql_table_analyze.DatabricksConnection <- function(con, table, ...) {
@@ -53,8 +52,8 @@ sql_table_analyze.DatabricksConnection <- function(con, table, ...) {
 # Table Operations ---------------------------------------------------------------
 
 #' Generate unique temporary table/view name
-#' @param prefix Base name prefix (default: "dbplyr_temp")
-#' @return Unique temporary name
+#' @param prefix Base name prefix (default: `"dbplyr_temp"`)
+#' @returns Unique temporary name
 #' @keywords internal
 generate_temp_name <- function(prefix = "dbplyr_temp") {
   paste0(
@@ -69,9 +68,9 @@ generate_temp_name <- function(prefix = "dbplyr_temp") {
 #' @param con A DatabricksConnection object
 #' @param sql SQL query to save as table/view
 #' @param name Name for the temporary view or table
-#' @param temporary Whether the object should be temporary (default: TRUE)
+#' @param temporary Whether the object should be temporary (default: `TRUE`)
 #' @param ... Additional arguments (ignored)
-#' @return The table/view name (invisibly)
+#' @returns The table/view name (invisibly)
 #' @export
 #' @method sql_query_save DatabricksConnection
 sql_query_save.DatabricksConnection <- function(
@@ -85,54 +84,52 @@ sql_query_save.DatabricksConnection <- function(
   if (!DBI::dbIsValid(con)) {
     cli::cli_abort("Connection is not valid")
   }
-  
-  if (missing(name) || is.null(name) || nchar(trimws(name)) == 0) {
+
+  if (missing(name) || is.null(name) || !nzchar(trimws(name))) {
     cli::cli_abort("Table/view name must be provided and non-empty")
   }
-  
-  if (missing(sql) || is.null(sql) || nchar(trimws(as.character(sql))) == 0) {
+
+  if (missing(sql) || is.null(sql) || !nzchar(trimws(as.character(sql)))) {
     cli::cli_abort("SQL query must be provided and non-empty")
   }
-  
+
   # For user-provided names, ensure uniqueness to avoid conflicts
   # Don't modify dbplyr-generated names (they start with dbplyr_)
-  if (temporary && is.character(name) && !grepl("^dbplyr_", name) && nchar(trimws(name)) > 0) {
+  if (temporary && is.character(name) && !startsWith(name, "dbplyr_") && nzchar(trimws(name))) {
     name <- generate_temp_name(name)
   }
-  
+
   # Create appropriate SQL based on temporary flag
   if (temporary) {
     # Use TEMPORARY VIEW for session-scoped objects
-    if (is.character(name) && grepl("^`.*`$", name)) {
-      quoted_name <- name  # Already quoted
+    if (inherits(name, "SQL") || (is.character(name) && grepl("^`.*`$", name))) {
+      quoted_name <- name  # Already quoted / literal
     } else {
       quoted_name <- DBI::dbQuoteIdentifier(con, name)
     }
     create_sql <- paste0(
-      "CREATE OR REPLACE TEMPORARY VIEW ", 
-      quoted_name, 
-      " AS ", 
+      "CREATE OR REPLACE TEMPORARY VIEW ",
+      quoted_name,
+      " AS ",
       as.character(sql)
     )
   } else {
     # Use regular table for persistent objects
-    if (is.character(name) && grepl("^`.*`$", name)) {
-      quoted_name <- name  # Already quoted
+    if (inherits(name, "SQL") || (is.character(name) && grepl("^`.*`$", name))) {
+      quoted_name <- name  # Already quoted / literal
     } else {
       quoted_name <- DBI::dbQuoteIdentifier(con, name)
     }
     create_sql <- paste0(
-      "CREATE OR REPLACE TABLE ", 
-      quoted_name, 
-      " AS ", 
+      "CREATE OR REPLACE TABLE ",
+      quoted_name,
+      " AS ",
       as.character(sql)
     )
   }
-  
-  # Execute the creation SQL
-  DBI::dbExecute(con, create_sql)
-  
-  invisible(name)
+
+  # Return SQL only; dbplyr handles execution.
+  create_sql
 }
 
 
@@ -146,7 +143,7 @@ sql_query_save.DatabricksConnection <- function(
 #' @param con DatabricksConnection object
 #' @param sql SQL query to discover fields for
 #' @param ... Additional arguments passed to other methods
-#' @return SQL object for field discovery
+#' @returns SQL object for field discovery
 #' @export
 #' @method sql_query_fields DatabricksConnection
 sql_query_fields.DatabricksConnection <- function(con, sql, ...) {
@@ -164,9 +161,9 @@ sql_query_fields.DatabricksConnection <- function(con, sql, ...) {
 #' @param df Data frame to copy
 #' @param name Name for the table/view
 #' @param overwrite Whether to overwrite existing table/view
-#' @param temporary Whether to create as temporary view (default: TRUE, but NOT SUPPORTED - will error)
+#' @param temporary Whether to create as temporary view (default: `TRUE`, but NOT SUPPORTED - will error)
 #' @param ... Additional arguments passed to dbWriteTable
-#' @return dbplyr table reference
+#' @returns dbplyr table reference
 #' @details Note: temporary=TRUE will result in an error as temporary tables are not
 #'   supported with the SQL Statement Execution API. Use temporary=FALSE to create regular tables.
 #' @export
@@ -228,7 +225,7 @@ copy_to.DatabricksConnection <- function(
 #' Generate typed VALUES SQL for temporary views (helper)
 #' @param con DatabricksConnection object
 #' @param data Data frame
-#' @return SQL VALUES clause
+#' @returns SQL VALUES clause
 #' @keywords internal
 db_generate_typed_values_sql_for_view <- function(con, data) {
   # Convert each row to SQL values with proper typing
@@ -546,7 +543,7 @@ spark_sql_translation <- function(con) {
 #' @param n Maximum number of rows to collect (-1 for all)
 #' @param warn_incomplete Whether to warn if results were truncated
 #' @param ... Additional arguments
-#' @return A data frame with query results
+#' @returns A data frame with query results
 #' @export
 #' @method db_collect DatabricksConnection
 db_collect.DatabricksConnection <- function(con, sql, n = -1, warn_incomplete = TRUE, ...) {
@@ -557,8 +554,7 @@ db_collect.DatabricksConnection <- function(con, sql, n = -1, warn_incomplete = 
   if (n > 0 && nrow(out) > n) {
     out <- out[1:n, ]
     if (warn_incomplete) {
-      warning("Only first ", n, " results retrieved. Use n = -1 to retrieve all.",
-              call. = FALSE)
+      cli::cli_warn("Only first {n} results retrieved. Use {.code n = -1} to retrieve all.")
     }
   }
   

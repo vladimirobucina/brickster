@@ -4,10 +4,17 @@
 \alias{read_databrickscfg}
 \title{Reads Databricks CLI Config}
 \usage{
-read_databrickscfg(key = c("token", "host", "wsid"), profile = NULL)
+read_databrickscfg(
+  key = c("token", "host", "wsid", "client_id", "client_secret", "azure_client_id",
+    "azure_client_secret", "azure_tenant_id", "auth_type"),
+  profile = NULL,
+  error = TRUE
+)
 }
 \arguments{
-\item{key}{The value to fetch from profile. One of \code{token}, \code{host}, or \code{wsid}}
+\item{key}{The value to fetch from profile. One of \code{token}, \code{host}, \code{wsid},
+\code{client_id}, \code{client_secret}, \code{azure_client_id}, \code{azure_client_secret},
+\code{azure_tenant_id}, or \code{auth_type}}
 
 \item{profile}{Character, the name of the profile to retrieve values}
 }

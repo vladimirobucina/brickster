@@ -5,7 +5,6 @@
 #' built on top of the existing `db_sql_query()` infrastructure.
 #'
 #' @importFrom methods new setClass setMethod
-#' @importFrom cli cli_abort
 #' @import DBI
 #' @name databricks-dbi
 NULL
@@ -52,7 +51,7 @@ setClass(
 
 #' Create Databricks SQL Driver
 #'
-#' @return A DatabricksDriver object
+#' @returns A DatabricksDriver object
 #' @export
 #' @examples
 #' \dontrun{
@@ -75,8 +74,12 @@ setMethod("show", "DatabricksDriver", function(object) {
 
 #' Connect to Databricks SQL Warehouse
 #'
+#' @details Provide either `warehouse_id` or `http_path`. When `http_path` is
+#'   supplied, the warehouse ID is extracted from the `/warehouses/<id>` segment.
 #' @param drv A DatabricksDriver object
-#' @param warehouse_id ID of the SQL warehouse to connect to
+#' @param warehouse_id Optional ID of the SQL warehouse to connect to
+#' @param http_path Optional HTTP path for the SQL warehouse; if provided,
+#'   the warehouse ID is extracted from this path
 #' @param catalog Optional catalog name to use as default
 #' @param schema Optional schema name to use as default
 #' @param staging_volume Optional volume path for large dataset staging
@@ -87,14 +90,15 @@ setMethod("show", "DatabricksDriver", function(object) {
 #' @param token Authentication token (defaults to db_token())
 #' @param host Databricks workspace host (defaults to db_host())
 #' @param ... Additional arguments (ignored)
-#' @return A DatabricksConnection object
+#' @returns A DatabricksConnection object
 #' @export
 setMethod(
   "dbConnect",
   "DatabricksDriver",
   function(
     drv,
-    warehouse_id,
+    warehouse_id = NULL,
+    http_path = NULL,
     catalog = NULL,
     schema = NULL,
     staging_volume = NULL,
@@ -106,17 +110,30 @@ setMethod(
   ) {
     # Validate required parameters
     if (
-      missing(warehouse_id) || is.null(warehouse_id) || nchar(warehouse_id) == 0
+      !is.null(warehouse_id) &&
+        nzchar(warehouse_id) &&
+        !is.null(http_path) &&
+        nzchar(http_path)
     ) {
-      cli::cli_abort("warehouse_id must be provided and non-empty")
+      cli::cli_abort("Specify only one of {.arg warehouse_id} or {.arg http_path}")
+    }
+
+    if (is.null(warehouse_id) || !nzchar(warehouse_id)) {
+      if (!is.null(http_path) && nzchar(http_path)) {
+        warehouse_id <- warehouse_id_from_http_path(http_path)
+      } else {
+        cli::cli_abort(
+          "{.arg warehouse_id} or {.arg http_path} must be provided and non-empty"
+        )
+      }
     }
 
     if (!is.numeric(max_active_connections) || max_active_connections <= 0) {
-      cli::cli_abort("max_active_connections must be a positive numeric value")
+      cli::cli_abort("{.arg max_active_connections} must be a positive numeric value")
     }
 
     if (!is.numeric(fetch_timeout) || fetch_timeout <= 0) {
-      cli::cli_abort("fetch_timeout must be a positive numeric value")
+      cli::cli_abort("{.arg fetch_timeout} must be a positive numeric value")
     }
 
     # Validate connection by testing a simple query
@@ -137,30 +154,34 @@ setMethod(
       },
       error = function(e) {
         cli::cli_abort(
-          "Failed to connect to warehouse {warehouse_id}: {e$message}"
+          "Failed to connect to warehouse {.val {warehouse_id}}: {e$message}"
         )
       }
     )
 
     # Create connection object
-    new(
+    con <- new(
       "DatabricksConnection",
       warehouse_id = warehouse_id,
       host = host,
       token = token,
-      catalog = if (is.null(catalog)) "" else catalog,
-      schema = if (is.null(schema)) "" else schema,
-      staging_volume = if (is.null(staging_volume)) "" else staging_volume,
+      catalog = catalog %||% "",
+      schema = schema %||% "",
+      staging_volume = staging_volume %||% "",
       max_active_connections = max_active_connections,
       fetch_timeout = fetch_timeout
     )
+
+    dbi_connection_opened(con)
+
+    con
   }
 )
 
 #' Disconnect from Databricks
 #' @param conn A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return TRUE (invisibly)
+#' @returns `TRUE` (invisibly)
 #' @export
 setMethod("dbDisconnect", "DatabricksConnection", function(conn, ...) {
   # Databricks connections are stateless, so just return TRUE
@@ -170,14 +191,14 @@ setMethod("dbDisconnect", "DatabricksConnection", function(conn, ...) {
 #' Check if connection is valid
 #' @param dbObj A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return TRUE if connection is valid, FALSE otherwise
+#' @returns `TRUE` if connection is valid, `FALSE` otherwise
 #' @export
 setMethod("dbIsValid", "DatabricksConnection", function(dbObj, ...) {
   # Check if connection has required fields
   !is.null(dbObj@warehouse_id) &&
-    nchar(dbObj@warehouse_id) > 0 &&
+    nzchar(dbObj@warehouse_id) &&
     !is.null(dbObj@host) &&
-    nchar(dbObj@host) > 0
+    nzchar(dbObj@host)
 })
 
 
@@ -188,13 +209,13 @@ setMethod("show", "DatabricksConnection", function(object) {
   cat("<DatabricksConnection>\n")
   cat("  Warehouse ID:", object@warehouse_id, "\n")
   cat("  Host:", object@host, "\n")
-  if (nchar(object@catalog) > 0) {
+  if (nzchar(object@catalog)) {
     cat("  Catalog:", object@catalog, "\n")
   }
-  if (nchar(object@schema) > 0) {
+  if (nzchar(object@schema)) {
     cat("  Schema:", object@schema, "\n")
   }
-  if (!is.null(object@staging_volume) && nchar(object@staging_volume) > 0) {
+  if (!is.null(object@staging_volume) && nzchar(object@staging_volume)) {
     cat("  Staging Volume:", object@staging_volume, "\n")
   }
   cat("  Max Active Connections:", object@max_active_connections, "\n")
@@ -207,25 +228,20 @@ setMethod("show", "DatabricksConnection", function(object) {
 #' @param conn A DatabricksConnection object
 #' @param statement SQL statement to execute
 #' @param ... Additional arguments (ignored)
-#' @return A DatabricksResult object
+#' @returns A DatabricksResult object
 #' @export
 setMethod(
   "dbSendQuery",
   signature = c(conn = "DatabricksConnection", statement = "character"),
   function(conn, statement, ...) {
-    # Validate inputs
-    if (
-      missing(statement) || is.null(statement) || nchar(trimws(statement)) == 0
-    ) {
-      cli::cli_abort("statement must be provided and non-empty")
-    }
+    db_assert_statement(statement)
 
     # Execute query asynchronously
     resp <- db_sql_exec_query(
       warehouse_id = conn@warehouse_id,
       statement = statement,
-      catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-      schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+      catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+      schema = if (nzchar(conn@schema)) conn@schema else NULL,
       disposition = "EXTERNAL_LINKS",
       format = "ARROW_STREAM",
       wait_timeout = "0s", # Async execution
@@ -251,9 +267,9 @@ setMethod(
 #' @param statement SQL statement to execute
 #' @param disposition Query disposition mode: "EXTERNAL_LINKS" (default) for large results,
 #'   "INLINE" for small metadata queries (automatically chooses appropriate format)
-#' @param show_progress If TRUE, show progress updates during query execution (default: TRUE)
+#' @param show_progress If `TRUE`, show progress updates during query execution (default: `TRUE`)
 #' @param ... Additional arguments passed to underlying query execution
-#' @return A data.frame with query results
+#' @returns A data.frame with query results
 #' @export
 setMethod(
   "dbGetQuery",
@@ -276,15 +292,16 @@ setMethod(
     db_sql_query(
       warehouse_id = conn@warehouse_id,
       statement = statement,
-      catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-      schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+      catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+      schema = if (nzchar(conn@schema)) conn@schema else NULL,
       return_arrow = FALSE,
       disposition = disposition,
       max_active_connections = conn@max_active_connections,
       fetch_timeout = conn@fetch_timeout,
       host = conn@host,
       token = conn@token,
-      show_progress = show_progress
+      show_progress = show_progress,
+      ...
     )
   }
 )
@@ -294,25 +311,20 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param statement SQL statement
 #' @param ... Additional arguments (ignored)
-#' @return A DatabricksResult object
+#' @returns A DatabricksResult object
 #' @export
 setMethod(
   "dbSendStatement",
   signature = c(conn = "DatabricksConnection", statement = "character"),
   function(conn, statement, ...) {
-    # Validate inputs
-    if (
-      missing(statement) || is.null(statement) || nchar(trimws(statement)) == 0
-    ) {
-      cli::cli_abort("statement must be provided and non-empty")
-    }
+    db_assert_statement(statement)
 
     # Execute statement asynchronously
     resp <- db_sql_exec_query(
       warehouse_id = conn@warehouse_id,
       statement = statement,
-      catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-      schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+      catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+      schema = if (nzchar(conn@schema)) conn@schema else NULL,
       disposition = "EXTERNAL_LINKS",
       format = "ARROW_STREAM",
       wait_timeout = "0s", # Async execution
@@ -336,25 +348,20 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param statement SQL statement
 #' @param ... Additional arguments (ignored)
-#' @return Number of rows in result set (from metadata, without loading data)
+#' @returns Number of rows in result set (from metadata, without loading data)
 #' @export
 setMethod(
   "dbExecute",
   signature = c(conn = "DatabricksConnection", statement = "character"),
   function(conn, statement, ...) {
-    # Validate inputs
-    if (
-      missing(statement) || is.null(statement) || nchar(trimws(statement)) == 0
-    ) {
-      cli::cli_abort("statement must be provided and non-empty")
-    }
+    db_assert_statement(statement)
 
     # Execute statement synchronously to get metadata without loading data
     status <- db_sql_exec_and_wait(
       warehouse_id = conn@warehouse_id,
       statement = statement,
-      catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-      schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+      catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+      schema = if (nzchar(conn@schema)) conn@schema else NULL,
       disposition = "EXTERNAL_LINKS",
       format = "ARROW_STREAM",
       wait_timeout = "10s",
@@ -381,7 +388,7 @@ setMethod(
 #' @param res A DatabricksResult object
 #' @param n Maximum number of rows to fetch (-1 for all rows)
 #' @param ... Additional arguments (ignored)
-#' @return A data.frame with query results
+#' @returns A data.frame with query results
 #' @export
 setMethod("dbFetch", "DatabricksResult", function(res, n = -1, ...) {
   if (res@completed) {
@@ -411,8 +418,7 @@ setMethod("dbFetch", "DatabricksResult", function(res, n = -1, ...) {
   } else {
     # Use helper function to fetch results with progress
     results <- db_sql_fetch_results(
-      statement_id = res@statement_id,
-      manifest = status$manifest,
+      resp = status,
       return_arrow = FALSE,
       max_active_connections = res@connection@max_active_connections,
       fetch_timeout = res@connection@fetch_timeout,
@@ -433,7 +439,7 @@ setMethod("dbFetch", "DatabricksResult", function(res, n = -1, ...) {
 #' Check if query has completed
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return TRUE if query is complete, FALSE otherwise
+#' @returns `TRUE` if query is complete, `FALSE` otherwise
 #' @export
 setMethod("dbHasCompleted", "DatabricksResult", function(res, ...) {
   if (res@completed) {
@@ -453,7 +459,7 @@ setMethod("dbHasCompleted", "DatabricksResult", function(res, ...) {
 #' Clear result set
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return TRUE (invisibly)
+#' @returns `TRUE` (invisibly)
 #' @export
 setMethod("dbClearResult", "DatabricksResult", function(res, ...) {
   # Databricks automatically cleans up after a period of time
@@ -465,7 +471,7 @@ setMethod("dbClearResult", "DatabricksResult", function(res, ...) {
 #' Get SQL statement from result
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return The SQL statement as character
+#' @returns The SQL statement as character
 #' @export
 setMethod("dbGetStatement", "DatabricksResult", function(res, ...) {
   res@statement
@@ -474,7 +480,7 @@ setMethod("dbGetStatement", "DatabricksResult", function(res, ...) {
 #' Get number of rows fetched
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return Number of rows fetched so far
+#' @returns Number of rows fetched so far
 #' @export
 setMethod("dbGetRowCount", "DatabricksResult", function(res, ...) {
   res@rows_fetched
@@ -483,7 +489,7 @@ setMethod("dbGetRowCount", "DatabricksResult", function(res, ...) {
 #' Get number of rows affected (not applicable for SELECT)
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return -1 (not applicable for SELECT queries)
+#' @returns -1 (not applicable for SELECT queries)
 #' @export
 setMethod("dbGetRowsAffected", "DatabricksResult", function(res, ...) {
   # For SELECT queries, return -1 (no rows affected)
@@ -493,7 +499,7 @@ setMethod("dbGetRowsAffected", "DatabricksResult", function(res, ...) {
 #' Get column information from result
 #' @param res A DatabricksResult object
 #' @param ... Additional arguments (ignored)
-#' @return A data.frame with column names and types
+#' @returns A data.frame with column names and types
 #' @export
 setMethod("dbColumnInfo", "DatabricksResult", function(res, ...) {
   # Get column info from the result metadata
@@ -535,17 +541,15 @@ setMethod("show", "DatabricksResult", function(object) {
 #' List tables in Databricks catalog/schema
 #' @param conn A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return Character vector of table names
+#' @returns Character vector of table names
 #' @export
 setMethod("dbListTables", "DatabricksConnection", function(conn, ...) {
-  if (!dbIsValid(conn)) {
-    cli::cli_abort("Connection is not valid")
-  }
+  db_assert_valid_conn(conn)
 
   # Use SQL query approach (standard for DBI drivers)
-  sql <- if (nchar(conn@catalog) > 0 && nchar(conn@schema) > 0) {
+  sql <- if (nzchar(conn@catalog) && nzchar(conn@schema)) {
     paste0("SHOW TABLES IN ", conn@catalog, ".", conn@schema)
-  } else if (nchar(conn@schema) > 0) {
+  } else if (nzchar(conn@schema)) {
     paste0("SHOW TABLES IN ", conn@schema)
   } else {
     "SHOW TABLES"
@@ -568,18 +572,16 @@ setMethod("dbListTables", "DatabricksConnection", function(conn, ...) {
 #' @param conn A DatabricksConnection object
 #' @param name Table name to check
 #' @param ... Additional arguments (ignored)
-#' @return TRUE if table exists, FALSE otherwise
+#' @returns `TRUE` if table exists, `FALSE` otherwise
 #' @export
 setMethod(
   "dbExistsTable",
   signature = c(conn = "DatabricksConnection", name = "character"),
   function(conn, name, ...) {
-    if (!dbIsValid(conn)) {
-      cli::cli_abort("Connection is not valid")
-    }
+    db_assert_valid_conn(conn)
 
     # Clean table name - remove quotes if present
-    clean_name <- gsub('^\"|\"$', '', name)
+    clean_name <- db_clean_table_name(name)
 
     # Use DESCRIBE TABLE to check existence
     tryCatch(
@@ -599,15 +601,13 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param name Table name as Id object
 #' @param ... Additional arguments (ignored)
-#' @return TRUE if table exists, FALSE otherwise
+#' @returns `TRUE` if table exists, `FALSE` otherwise
 #' @export
 setMethod(
   "dbExistsTable",
   signature = c(conn = "DatabricksConnection", name = "Id"),
   function(conn, name, ...) {
-    if (!dbIsValid(conn)) {
-      cli::cli_abort("Connection is not valid")
-    }
+    db_assert_valid_conn(conn)
 
     # Convert Id to quoted string
     quoted_name <- dbQuoteIdentifier(conn, name)
@@ -630,15 +630,13 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param name Table name as AsIs object (from I())
 #' @param ... Additional arguments (ignored)
-#' @return TRUE if table exists, FALSE otherwise
+#' @returns `TRUE` if table exists, `FALSE` otherwise
 #' @export
 setMethod(
   "dbExistsTable",
   signature = c(conn = "DatabricksConnection", name = "AsIs"),
   function(conn, name, ...) {
-    if (!dbIsValid(conn)) {
-      cli::cli_abort("Connection is not valid")
-    }
+    db_assert_valid_conn(conn)
 
     # Convert AsIs to character and use the character method
     char_name <- as.character(name)
@@ -646,17 +644,228 @@ setMethod(
   }
 )
 
+#' Remove a Databricks table
+#' @param conn A DatabricksConnection object
+#' @param name Table name to remove
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbRemoveTable",
+  signature = c(conn = "DatabricksConnection", name = "character"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Clean table name - remove quotes if present
+    clean_name <- db_clean_table_name(name)
+
+    sql <- paste0("DROP TABLE ", clean_name)
+    dbExecute(conn, sql)
+    invisible(TRUE)
+  }
+)
+
+#' Remove a Databricks table (Id method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as Id object
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbRemoveTable",
+  signature = c(conn = "DatabricksConnection", name = "Id"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Convert Id to quoted string
+    quoted_name <- dbQuoteIdentifier(conn, name)
+
+    sql <- paste0("DROP TABLE ", quoted_name)
+    dbExecute(conn, sql)
+    invisible(TRUE)
+  }
+)
+
+#' Remove a Databricks table (AsIs method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as AsIs object (from I())
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbRemoveTable",
+  signature = c(conn = "DatabricksConnection", name = "AsIs"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Convert AsIs to character and use the character method
+    char_name <- as.character(name)
+    dbRemoveTable(conn, char_name)
+  }
+)
+
+#' Read a Databricks table
+#' @param conn A DatabricksConnection object
+#' @param name Table name to read
+#' @param ... Additional arguments passed to dbGetQuery
+#' @returns A data.frame with table contents
+#' @export
+setMethod(
+  "dbReadTable",
+  signature = c(conn = "DatabricksConnection", name = "character"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Clean table name - remove quotes if present
+    clean_name <- db_clean_table_name(name)
+
+    sql <- paste0("SELECT * FROM ", clean_name)
+    dbGetQuery(conn, sql, ...)
+  }
+)
+
+#' Read a Databricks table (Id method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as Id object
+#' @param ... Additional arguments passed to dbGetQuery
+#' @returns A data.frame with table contents
+#' @export
+setMethod(
+  "dbReadTable",
+  signature = c(conn = "DatabricksConnection", name = "Id"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Convert Id to quoted string
+    quoted_name <- dbQuoteIdentifier(conn, name)
+
+    sql <- paste0("SELECT * FROM ", quoted_name)
+    dbGetQuery(conn, sql, ...)
+  }
+)
+
+#' Read a Databricks table (AsIs method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as AsIs object (from I())
+#' @param ... Additional arguments passed to dbGetQuery
+#' @returns A data.frame with table contents
+#' @export
+setMethod(
+  "dbReadTable",
+  signature = c(conn = "DatabricksConnection", name = "AsIs"),
+  function(conn, name, ...) {
+    db_assert_valid_conn(conn)
+
+    # Convert AsIs to character and use the character method
+    char_name <- as.character(name)
+    dbReadTable(conn, char_name, ...)
+  }
+)
+
+#' Create an empty Databricks table
+#' @param conn A DatabricksConnection object
+#' @param name Table name to create
+#' @param fields Either a named character vector of types or a data frame
+#' @param row.names Ignored (included for DBI compatibility)
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbCreateTable",
+  signature = c(conn = "DatabricksConnection", name = "character"),
+  function(conn, name, fields, ..., row.names = NULL, temporary = FALSE) {
+    db_assert_valid_conn(conn)
+
+    if (temporary) {
+      cli::cli_abort(
+        "Temporary tables are not supported with the SQL Statement Execution API"
+      )
+    }
+
+    # Clean table name - remove quotes if present
+    clean_name <- db_clean_table_name(name)
+    fields_info <- db_prepare_create_table_fields(fields)
+    db_create_table_from_data(
+      conn,
+      clean_name,
+      fields_info$value,
+      fields_info$field_types,
+      temporary = temporary,
+      overwrite = FALSE
+    )
+    invisible(TRUE)
+  }
+)
+
+#' Create an empty Databricks table (Id method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as Id object
+#' @param fields Either a named character vector of types or a data frame
+#' @param row.names Ignored (included for DBI compatibility)
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbCreateTable",
+  signature = c(conn = "DatabricksConnection", name = "Id"),
+  function(conn, name, fields, ..., row.names = NULL, temporary = FALSE) {
+    db_assert_valid_conn(conn)
+
+    if (temporary) {
+      cli::cli_abort(
+        "Temporary tables are not supported with the SQL Statement Execution API"
+      )
+    }
+
+    # Convert Id to quoted string
+    quoted_name <- dbQuoteIdentifier(conn, name)
+    fields_info <- db_prepare_create_table_fields(fields)
+    db_create_table_from_data(
+      conn,
+      quoted_name,
+      fields_info$value,
+      fields_info$field_types,
+      temporary = temporary,
+      overwrite = FALSE
+    )
+    invisible(TRUE)
+  }
+)
+
+#' Create an empty Databricks table (AsIs method)
+#' @param conn A DatabricksConnection object
+#' @param name Table name as AsIs object (from I())
+#' @param fields Either a named character vector of types or a data frame
+#' @param row.names Ignored (included for DBI compatibility)
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
+#' @param ... Additional arguments (ignored)
+#' @returns `TRUE` invisibly on success
+#' @export
+setMethod(
+  "dbCreateTable",
+  signature = c(conn = "DatabricksConnection", name = "AsIs"),
+  function(conn, name, fields, ..., row.names = NULL, temporary = FALSE) {
+    db_assert_valid_conn(conn)
+
+    # Convert AsIs to character and use the character method
+    char_name <- as.character(name)
+    dbCreateTable(conn, char_name, fields, temporary = temporary, ...)
+  }
+)
+
 #' Get connection information
 #' @param dbObj A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return A list with connection details
+#' @returns A list with connection details
 #' @export
 setMethod("dbGetInfo", "DatabricksConnection", function(dbObj, ...) {
   list(
     db.version = "Databricks SQL",
     dbname = paste0(
       dbObj@catalog,
-      if (nchar(dbObj@catalog) > 0 && nchar(dbObj@schema) > 0) "." else "",
+      if (nzchar(dbObj@catalog) && nzchar(dbObj@schema)) "." else "",
       dbObj@schema
     ),
     username = NA_character_,
@@ -670,26 +879,24 @@ setMethod("dbGetInfo", "DatabricksConnection", function(dbObj, ...) {
 #' @param conn A DatabricksConnection object
 #' @param name Table name to describe
 #' @param ... Additional arguments (ignored)
-#' @return Character vector of column names
+#' @returns Character vector of column names
 #' @export
 setMethod(
   "dbListFields",
   signature = c(conn = "DatabricksConnection", name = "character"),
   function(conn, name, ...) {
-    if (!dbIsValid(conn)) {
-      cli::cli_abort("Connection is not valid")
-    }
+    db_assert_valid_conn(conn)
 
     # Clean table name - remove quotes if present
-    clean_name <- gsub('^"|"$', '', name)
+    clean_name <- db_clean_table_name(name)
 
     # Use DESCRIBE TABLE to get column information with inline disposition
     sql <- paste0("DESCRIBE TABLE ", clean_name)
     result <- db_sql_query(
       warehouse_id = conn@warehouse_id,
       statement = sql,
-      catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-      schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+      catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+      schema = if (nzchar(conn@schema)) conn@schema else NULL,
       return_arrow = FALSE,
       disposition = "INLINE",
       max_active_connections = conn@max_active_connections,
@@ -715,15 +922,13 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param name Table name as AsIs object (from I())
 #' @param ... Additional arguments (ignored)
-#' @return Character vector of column names
+#' @returns Character vector of column names
 #' @export
 setMethod(
   "dbListFields",
   signature = c(conn = "DatabricksConnection", name = "AsIs"),
   function(conn, name, ...) {
-    if (!dbIsValid(conn)) {
-      cli::cli_abort("Connection is not valid")
-    }
+    db_assert_valid_conn(conn)
 
     # Convert AsIs to character and use the character method
     char_name <- as.character(name)
@@ -735,7 +940,7 @@ setMethod(
 #' Begin transaction (not supported)
 #' @param conn A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return Always throws an error (transactions not supported)
+#' @returns Always throws an error (transactions not supported)
 #' @export
 setMethod("dbBegin", "DatabricksConnection", function(conn, ...) {
   cli::cli_abort("Transactions are not supported")
@@ -744,7 +949,7 @@ setMethod("dbBegin", "DatabricksConnection", function(conn, ...) {
 #' Commit transaction (not supported)
 #' @param conn A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return Always throws an error (transactions not supported)
+#' @returns Always throws an error (transactions not supported)
 #' @export
 setMethod("dbCommit", "DatabricksConnection", function(conn, ...) {
   cli::cli_abort("Transactions are not supported")
@@ -753,7 +958,7 @@ setMethod("dbCommit", "DatabricksConnection", function(conn, ...) {
 #' Rollback transaction (not supported)
 #' @param conn A DatabricksConnection object
 #' @param ... Additional arguments (ignored)
-#' @return Always throws an error (transactions not supported)
+#' @returns Always throws an error (transactions not supported)
 #' @export
 setMethod("dbRollback", "DatabricksConnection", function(conn, ...) {
   cli::cli_abort("Transactions are not supported")
@@ -761,11 +966,43 @@ setMethod("dbRollback", "DatabricksConnection", function(conn, ...) {
 
 # Additional utility methods
 
+#' Assert that a connection is valid
+#' @keywords internal
+db_assert_valid_conn <- function(conn) {
+  if (!dbIsValid(conn)) {
+    cli::cli_abort("Connection is not valid")
+  }
+}
+
+#' Assert that a statement is provided
+#' @keywords internal
+db_assert_statement <- function(statement) {
+  if (missing(statement) || is.null(statement) || !nzchar(trimws(statement))) {
+    cli::cli_abort("{.arg statement} must be provided and non-empty")
+  }
+}
+
+#' Extract warehouse ID from an http_path
+#' @keywords internal
+warehouse_id_from_http_path <- function(http_path) {
+  if (is.null(http_path) || !nzchar(http_path)) {
+    cli::cli_abort("{.arg http_path} must be provided and non-empty")
+  }
+
+  sub("^/sql/1\\.0/warehouses/", "", http_path)
+}
+
+#' Clean table name input
+#' @keywords internal
+db_clean_table_name <- function(name) {
+  gsub('^\"|\"$', '', name)
+}
+
 #' Map R data types to Databricks SQL types
 #' @param dbObj A DatabricksConnection object
 #' @param obj R object(s) to get SQL types for
 #' @param ... Additional arguments (ignored)
-#' @return Character vector of SQL type names
+#' @returns Character vector of SQL type names
 #' @export
 setMethod("dbDataType", "DatabricksConnection", function(dbObj, obj, ...) {
   # Map R types to Databricks SQL types
@@ -786,13 +1023,49 @@ setMethod("dbDataType", "DatabricksConnection", function(dbObj, obj, ...) {
   )
 })
 
+#' Prepare fields for CREATE TABLE
+#' @keywords internal
+db_prepare_create_table_fields <- function(fields) {
+  if (missing(fields) || is.null(fields)) {
+    cli::cli_abort("{.arg fields} must be provided")
+  }
+
+  if (is.data.frame(fields)) {
+    if (ncol(fields) == 0) {
+      cli::cli_abort("{.arg fields} must contain at least one column")
+    }
+    list(value = fields, field_types = NULL)
+  } else if (is.character(fields)) {
+    if (length(fields) == 0) {
+      cli::cli_abort("{.arg fields} must contain at least one column")
+    }
+    field_names <- names(fields)
+    if (
+      is.null(field_names) ||
+        any(is.na(field_names) | !nzchar(field_names))
+    ) {
+      cli::cli_abort(
+        "{.arg fields} must be a named character vector when provided as character"
+      )
+    }
+    empty_cols <- setNames(
+      replicate(length(fields), logical(0), simplify = FALSE),
+      field_names
+    )
+    value <- as.data.frame(empty_cols, stringsAsFactors = FALSE)
+    list(value = value, field_types = fields)
+  } else {
+    cli::cli_abort("{.arg fields} must be a data frame or named character vector")
+  }
+}
+
 # Identifier Quoting Methods ----------------------------------------------------
 
 #' Quote identifiers for Databricks SQL
 #' @param conn A DatabricksConnection object
 #' @param x Character vector of identifiers to quote
 #' @param ... Additional arguments (ignored)
-#' @return SQL object with quoted identifiers
+#' @returns SQL object with quoted identifiers
 #' @export
 setMethod(
   "dbQuoteIdentifier",
@@ -803,7 +1076,7 @@ setMethod(
       # Check if this is a three-part name (catalog.schema.table)
       if (grepl("^[^.]+\\.[^.]+\\.[^.]+$", single_x)) {
         # Split into parts and quote each separately
-        parts <- strsplit(single_x, "\\.")[[1]]
+        parts <- strsplit(single_x, ".", fixed = TRUE)[[1]]
         if (length(parts) == 3) {
           quoted_parts <- paste0("`", parts, "`")
           paste(quoted_parts, collapse = ".")
@@ -824,7 +1097,7 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param x SQL object (already quoted)
 #' @param ... Additional arguments (ignored)
-#' @return The SQL object unchanged
+#' @returns The SQL object unchanged
 #' @export
 setMethod(
   "dbQuoteIdentifier",
@@ -839,14 +1112,14 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param x Id object with catalog/schema/table components
 #' @param ... Additional arguments (ignored)
-#' @return SQL object with quoted identifier components
+#' @returns SQL object with quoted identifier components
 #' @export
 setMethod(
   "dbQuoteIdentifier",
   signature("DatabricksConnection", "Id"),
   function(conn, x, ...) {
     # Handle schema.table identifiers
-    names <- purrr::map_chr(x@name, ~ paste0("`", .x, "`"))
+    names <- purrr::map_chr(x@name, \(x) paste0("`", x, "`"))
     DBI::SQL(paste(names, collapse = "."))
   }
 )
@@ -857,15 +1130,15 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param name Table name (character, Id, or SQL)
 #' @param value Data frame to write
-#' @param overwrite If TRUE, overwrite existing table
-#' @param append If TRUE, append to existing table
-#' @param row.names If TRUE, preserve row names as a column
-#' @param temporary If TRUE, create temporary table (NOT SUPPORTED - will error)
+#' @param overwrite If `TRUE`, overwrite existing table
+#' @param append If `TRUE`, append to existing table
+#' @param row.names If `TRUE`, preserve row names as a column
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
 #' @param field.types Named character vector of SQL types for columns
 #' @param staging_volume Optional volume path for large dataset staging
-#' @param progress If TRUE, show progress bar for file uploads (default: TRUE)
-#' @param ... Additional arguments
-#' @return TRUE invisibly on success
+#' @param show_progress If `TRUE`, show progress bar for file uploads (default: `TRUE`)
+#' @param ... Additional arguments.
+#' @returns `TRUE` invisibly on success
 #' @export
 setMethod(
   "dbWriteTable",
@@ -880,12 +1153,20 @@ setMethod(
     temporary = FALSE,
     field.types = NULL,
     staging_volume = NULL,
-    progress = TRUE,
+    show_progress = TRUE,
     ...
   ) {
+    dots <- list(...)
+    if ("progress" %in% names(dots)) {
+      cli::cli_abort("Argument {.arg progress} is not supported; use {.arg show_progress}.")
+    }
+    if (!is.logical(show_progress) || length(show_progress) != 1L || is.na(show_progress)) {
+      cli::cli_abort("{.arg show_progress} must be `TRUE` or `FALSE`.")
+    }
+
     # Validate inputs
     if (overwrite && append) {
-      cli::cli_abort("Cannot specify both overwrite = TRUE and append = TRUE")
+      cli::cli_abort("Cannot specify both {.code overwrite = TRUE} and {.code append = TRUE}")
     }
 
     if (temporary) {
@@ -902,7 +1183,7 @@ setMethod(
     if (row.names) {
       if (".row_names" %in% names(value)) {
         cli::cli_abort(
-          "Cannot preserve row names: column '.row_names' already exists"
+          "Cannot preserve row names: column {.val .row_names} already exists"
         )
       }
       value <- tibble::add_column(
@@ -918,7 +1199,7 @@ setMethod(
     # Use staging_volume from connection if not provided
     if (!is.null(staging_volume)) {
       effective_staging_volume <- staging_volume
-    } else if (nchar(conn@staging_volume) > 0) {
+    } else if (nzchar(conn@staging_volume)) {
       effective_staging_volume <- conn@staging_volume
     } else {
       effective_staging_volume <- NULL
@@ -935,7 +1216,7 @@ setMethod(
 
     if (append && !table_exists) {
       cli::cli_abort(
-        "Table {quoted_name} does not exist. Cannot append to non-existing table."
+        "Table {.val {quoted_name}} does not exist. Cannot append to non-existing table."
       )
     }
 
@@ -944,12 +1225,12 @@ setMethod(
       db_should_use_volume_method(value, effective_staging_volume, temporary)
     ) {
       db_write_table_volume(
-        conn,
-        quoted_name,
-        value,
-        effective_staging_volume,
-        append,
-        progress
+        conn = conn,
+        quoted_name = quoted_name,
+        value = value,
+        staging_volume = effective_staging_volume,
+        append = append,
+        show_progress = show_progress
       )
     } else {
       db_write_table_standard(
@@ -971,15 +1252,15 @@ setMethod(
 #' @param conn A DatabricksConnection object
 #' @param name Table name as Id object
 #' @param value Data frame to write
-#' @param overwrite If TRUE, overwrite existing table
-#' @param append If TRUE, append to existing table
-#' @param row.names If TRUE, preserve row names as a column
-#' @param temporary If TRUE, create temporary table (NOT SUPPORTED - will error)
+#' @param overwrite If `TRUE`, overwrite existing table
+#' @param append If `TRUE`, append to existing table
+#' @param row.names If `TRUE`, preserve row names as a column
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
 #' @param field.types Named character vector of SQL types for columns
 #' @param staging_volume Optional volume path for large dataset staging
-#' @param progress If TRUE, show progress bar for file uploads (default: TRUE)
-#' @param ... Additional arguments
-#' @return TRUE invisibly on success
+#' @param show_progress If `TRUE`, show progress bar for file uploads (default: `TRUE`)
+#' @param ... Additional arguments.
+#' @returns `TRUE` invisibly on success
 #' @export
 setMethod(
   "dbWriteTable",
@@ -994,15 +1275,23 @@ setMethod(
     temporary = FALSE,
     field.types = NULL,
     staging_volume = NULL,
-    progress = TRUE,
+    show_progress = TRUE,
     ...
   ) {
+    dots <- list(...)
+    if ("progress" %in% names(dots)) {
+      cli::cli_abort("Argument {.arg progress} is not supported; use {.arg show_progress}.")
+    }
+    if (!is.logical(show_progress) || length(show_progress) != 1L || is.na(show_progress)) {
+      cli::cli_abort("{.arg show_progress} must be `TRUE` or `FALSE`.")
+    }
+
     # Handle Id object by implementing the logic directly instead of delegating
     # This avoids double-quoting issues
 
     # Validate inputs
     if (overwrite && append) {
-      cli::cli_abort("Cannot specify both overwrite = TRUE and append = TRUE")
+      cli::cli_abort("Cannot specify both {.code overwrite = TRUE} and {.code append = TRUE}")
     }
 
     if (temporary) {
@@ -1029,7 +1318,7 @@ setMethod(
 
     # Determine staging volume to use
     effective_staging_volume <- staging_volume
-    if (is.null(effective_staging_volume) && nchar(conn@staging_volume) > 0) {
+    if (is.null(effective_staging_volume) && nzchar(conn@staging_volume)) {
       effective_staging_volume <- conn@staging_volume
     }
 
@@ -1043,7 +1332,7 @@ setMethod(
 
     if (append && !table_exists) {
       cli::cli_abort(
-        "Table {quoted_name} does not exist. Cannot append to non-existing table."
+        "Table {.val {quoted_name}} does not exist. Cannot append to non-existing table."
       )
     }
 
@@ -1063,12 +1352,12 @@ setMethod(
       }
 
       db_write_table_volume(
-        conn,
-        quoted_name,
-        value,
-        effective_staging_volume,
-        append,
-        progress
+        conn = conn,
+        quoted_name = quoted_name,
+        value = value,
+        staging_volume = effective_staging_volume,
+        append = append,
+        show_progress = show_progress
       )
     } else {
       db_write_table_standard(
@@ -1090,15 +1379,15 @@ setMethod(
 #' @param conn DatabricksConnection object
 #' @param name Table name as AsIs object (from I())
 #' @param value Data frame to write
-#' @param overwrite If TRUE, overwrite existing table
-#' @param append If TRUE, append to existing table
-#' @param row.names If TRUE, preserve row names as a column
-#' @param temporary If TRUE, create temporary table (NOT SUPPORTED - will error)
+#' @param overwrite If `TRUE`, overwrite existing table
+#' @param append If `TRUE`, append to existing table
+#' @param row.names If `TRUE`, preserve row names as a column
+#' @param temporary If `TRUE`, create temporary table (NOT SUPPORTED - will error)
 #' @param field.types Named character vector of SQL types for columns
 #' @param staging_volume Optional volume path for large dataset staging
-#' @param progress If TRUE, show progress bar for file uploads (default: TRUE)
-#' @param ... Additional arguments
-#' @return TRUE invisibly on success
+#' @param show_progress If `TRUE`, show progress bar for file uploads (default: `TRUE`)
+#' @param ... Additional arguments.
+#' @returns `TRUE` invisibly on success
 #' @export
 setMethod(
   "dbWriteTable",
@@ -1113,7 +1402,7 @@ setMethod(
     temporary = FALSE,
     field.types = NULL,
     staging_volume = NULL,
-    progress = TRUE,
+    show_progress = TRUE,
     ...
   ) {
     # Convert AsIs to character and delegate to character method
@@ -1128,7 +1417,7 @@ setMethod(
       temporary = temporary,
       field.types = field.types,
       staging_volume = staging_volume,
-      progress = progress,
+      show_progress = show_progress,
       ...
     )
   }
@@ -1194,43 +1483,19 @@ db_create_table_from_data <- function(
   # Generate column definitions
   if (is.null(field.types)) {
     # Use automatic type mapping for each column
-    col_types <- purrr::map_chr(value, function(col) {
-      switch(
-        class(col)[1],
-        logical = "BOOLEAN",
-        integer = "INT",
-        numeric = "DOUBLE",
-        character = "STRING",
-        Date = "DATE",
-        POSIXct = "TIMESTAMP",
-        "STRING"
-      )
-    })
+    col_types <- dbDataType(conn, value)
   } else {
     # Use provided types
     col_types <- field.types[names(value)]
     # Fill missing types with automatic mapping
-    missing_types <- is.na(col_types) |
-      names(value) %in% names(field.types) == FALSE
-    col_types[missing_types] <- purrr::map_chr(
-      value[missing_types],
-      function(col) {
-        switch(
-          class(col)[1],
-          logical = "BOOLEAN",
-          integer = "INT",
-          numeric = "DOUBLE",
-          character = "STRING",
-          Date = "DATE",
-          POSIXct = "TIMESTAMP",
-          "STRING"
-        )
-      }
-    )
+    missing_types <- is.na(col_types) | !names(value) %in% names(field.types)
+    if (any(missing_types)) {
+      col_types[missing_types] <- dbDataType(conn, value[missing_types])
+    }
   }
 
   # Build column definitions
-  col_names <- purrr::map_chr(names(value), ~ dbQuoteIdentifier(conn, .x))
+  col_names <- purrr::map_chr(names(value), \(x) dbQuoteIdentifier(conn, x))
   col_defs <- paste(col_names, col_types, collapse = ", ")
 
   # Create table
@@ -1245,28 +1510,6 @@ db_create_table_from_data <- function(
   dbExecute(conn, create_sql)
 }
 
-
-#' Generate VALUES SQL from data frame
-#' @keywords internal
-db_generate_values_sql <- function(conn, data) {
-  # Convert each row to SQL values
-  row_values <- apply(data, 1, function(row) {
-    values <- purrr::map_chr(row, function(val) {
-      if (is.na(val)) {
-        "NULL"
-      } else if (is.character(val)) {
-        db_escape_string_literal(conn, val)
-      } else if (is.logical(val)) {
-        if (val) "TRUE" else "FALSE"
-      } else {
-        as.character(val)
-      }
-    })
-    paste0("(", paste(values, collapse = ", "), ")")
-  })
-
-  paste(row_values, collapse = ", ")
-}
 
 #' Generate type-aware VALUES SQL from data frame
 #' @keywords internal
@@ -1305,8 +1548,8 @@ db_escape_string_literal <- function(conn, val) {
   }
 
   # Spark SQL accepts backslash-escaped quotes; escape backslashes first
-  escaped <- gsub("\\\\", "\\\\\\\\", val)
-  escaped <- gsub("'", "\\\\'", escaped)
+  escaped <- gsub("\\", "\\\\", val, fixed = TRUE)
+  escaped <- gsub("'", "\\'", escaped, fixed = TRUE)
   paste0("'", escaped, "'")
 }
 
@@ -1351,7 +1594,7 @@ db_create_table_as_select_values <- function(
 #' @keywords internal
 db_append_with_select_values <- function(conn, quoted_name, value) {
   # Get column names with proper quoting
-  col_names <- purrr::map_chr(names(value), ~ dbQuoteIdentifier(conn, .x))
+  col_names <- purrr::map_chr(names(value), \(x) dbQuoteIdentifier(conn, x))
   col_list <- paste(col_names, collapse = ", ")
 
   # Generate VALUES clause with type-aware formatting
@@ -1361,19 +1604,18 @@ db_append_with_select_values <- function(conn, quoted_name, value) {
   insert_sql <- paste0(
     "INSERT INTO ",
     quoted_name,
-    " SELECT * FROM VALUES ",
-    values_sql,
-    " AS t(",
+    " (",
     col_list,
-    ")"
+    ") VALUES ",
+    values_sql
   )
 
   # Execute using helper function
   db_sql_exec_and_wait(
     warehouse_id = conn@warehouse_id,
     statement = insert_sql,
-    catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-    schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+    catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+    schema = if (nzchar(conn@schema)) conn@schema else NULL,
     disposition = "INLINE",
     format = "JSON_ARRAY",
     wait_timeout = "10s",
@@ -1391,7 +1633,7 @@ db_should_use_volume_method <- function(
   temporary = FALSE
 ) {
   n_rows <- nrow(value)
-  has_volume <- !is.null(staging_volume) && nchar(staging_volume) > 0
+  has_volume <- !is.null(staging_volume) && nzchar(staging_volume)
 
   # Always use a staging volume if its specified, regardless of size
   if (has_volume) {
@@ -1434,15 +1676,19 @@ db_write_table_volume <- function(
   value,
   staging_volume,
   append = FALSE,
-  progress = TRUE
+  show_progress = TRUE
 ) {
+  if (!is.logical(show_progress) || length(show_progress) != 1L || is.na(show_progress)) {
+    cli::cli_abort("{.arg show_progress} must be `TRUE` or `FALSE`.")
+  }
+
   # Validate volume path
   staging_volume <- is_valid_volume_path(staging_volume)
 
   if (
     !db_volume_dir_exists(staging_volume, host = conn@host, token = conn@token)
   ) {
-    cli::cli_abort("Staging volume directory does not exist: {staging_volume}")
+    cli::cli_abort("Staging volume directory does not exist: {.path {staging_volume}}")
   }
 
   # Generate unique directory name for dataset
@@ -1466,7 +1712,7 @@ db_write_table_volume <- function(
 
       # Clean up volume directory (recursive since it contains files)
       # Use tryCatch to avoid errors during cleanup from stopping the exit handler
-      if (progress) {
+      if (show_progress) {
         cli::cli_progress_step("Clearing staged files")
       }
 
@@ -1479,12 +1725,12 @@ db_write_table_volume <- function(
             token = conn@token
           )
 
-          if (progress) {
+          if (show_progress) {
             cli::cli_progress_done()
           }
         },
         error = function(e) {
-          if (progress) {
+          if (show_progress) {
             cli::cli_progress_done(result = "failed")
           }
 
@@ -1499,7 +1745,7 @@ db_write_table_volume <- function(
   )
 
   # Convert to Parquet
-  if (progress) {
+  if (show_progress) {
     cli::cli_progress_step("Writing files")
   }
 
@@ -1511,7 +1757,7 @@ db_write_table_volume <- function(
     max_rows_per_file = 5000000L
   )
 
-  if (progress) {
+  if (show_progress) {
     cli::cli_progress_done()
   }
 
@@ -1527,13 +1773,13 @@ db_write_table_volume <- function(
     local_dir = local_temp_dir,
     volume_dir = volume_dataset_path,
     overwrite = TRUE,
-    preserve_structure = TRUE,
+    recursive = TRUE,
     host = conn@host,
     token = conn@token
   )
 
   # Execute SQL to create/populate table
-  if (progress) {
+  if (show_progress) {
     cli::cli_progress_step(
       if (append) {
         "Appending data to table"
@@ -1571,8 +1817,8 @@ db_write_table_volume <- function(
   db_sql_exec_and_wait(
     warehouse_id = conn@warehouse_id,
     statement = copy_sql,
-    catalog = if (nchar(conn@catalog) > 0) conn@catalog else NULL,
-    schema = if (nchar(conn@schema) > 0) conn@schema else NULL,
+    catalog = if (nzchar(conn@catalog)) conn@catalog else NULL,
+    schema = if (nzchar(conn@schema)) conn@schema else NULL,
     disposition = "INLINE",
     format = "JSON_ARRAY",
     wait_timeout = "10s",
@@ -1581,7 +1827,7 @@ db_write_table_volume <- function(
     show_progress = FALSE
   )
 
-  if (progress) cli::cli_progress_done()
+  if (show_progress) cli::cli_progress_done()
 }
 
 #' Append rows to an existing Databricks table
@@ -1589,8 +1835,8 @@ db_write_table_volume <- function(
 #' @param name Table name (character, Id, or SQL)
 #' @param value Data frame to append
 #' @param ... Additional arguments
-#' @param row.names If TRUE, preserve row names as a column
-#' @return TRUE invisibly on success
+#' @param row.names If `TRUE`, preserve row names as a column
+#' @returns `TRUE` invisibly on success
 #' @export
 setMethod(
   "dbAppendTable",
@@ -1604,7 +1850,10 @@ setMethod(
     # Check table exists
     if (!dbExistsTable(conn, name)) {
       cli::cli_abort(
-        "Table {name} does not exist. Use dbWriteTable() to create it first."
+        c(
+          "Table {.val {name}} does not exist.",
+          "i" = "Use {.fn dbWriteTable} to create it first."
+        )
       )
     }
 
@@ -1618,8 +1867,8 @@ setMethod(
 #' @param name Table name as Id object
 #' @param value Data frame to append
 #' @param ... Additional arguments
-#' @param row.names If TRUE, preserve row names as a column
-#' @return TRUE invisibly on success
+#' @param row.names If `TRUE`, preserve row names as a column
+#' @returns `TRUE` invisibly on success
 #' @export
 setMethod(
   "dbAppendTable",
@@ -1634,7 +1883,10 @@ setMethod(
     if (!dbExistsTable(conn, name)) {
       table_name <- as.character(dbQuoteIdentifier(conn, name))
       cli::cli_abort(
-        "Table {table_name} does not exist. Use dbWriteTable() to create it first."
+        c(
+          "Table {.val {table_name}} does not exist.",
+          "i" = "Use {.fn dbWriteTable} to create it first."
+        )
       )
     }
 
